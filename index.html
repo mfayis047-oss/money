@@ -71,23 +71,48 @@ const owing=g=>lines(g).filter(x=>!x.l.paid&&x.l.amt>0);
 const byName=a=>a.reduce((m,x)=>((m[x.l.name]||=[]).push(x),m),{});
 const owedSum=a=>sum(a.map(x=>x.l));
 const doneBtn=g=>btn('Complete',`complete('${g.id}')`,owing(g).length?'y':'g');
+const snap=x=>({date:x.g.date,time:x.g.time||'',place:x.g.place,band:x.g.band,k:x.k,amt:x.l.amt});
+function drawReceipt(p){
+ const items=p.lines||S.prog.flatMap(lines).filter(x=>x.l.pid===p.id).map(snap);
+ const groups=Object.values(items.reduce((m,x)=>((m[x.date+x.time+x.place+x.band]||=[]).push(x),m),{})).sort((a,b)=>a[0].date.localeCompare(b[0].date));
+ const c=document.createElement('canvas');c.width=1080;c.height=480+groups.reduce((t,a)=>t+150+a.length*60,0);
+ const x=c.getContext('2d');x.fillStyle='#11131b';x.fillRect(0,0,c.width,c.height);
+ const put=(t,y,size,color='#f4f5fa',right,max=900)=>{x.font=`${size>34?'bold ':''}${size}px -apple-system,Arial,sans-serif`;x.fillStyle=color;x.textAlign=right?'right':'left';x.fillText(t,right?1010:70,y,max)};
+ put('Payment Receipt',110,60,'#f5b942');put(p.name,190,48);put('Paid on '+day(p.date)+' '+p.date.slice(0,4),245,32,'#a9adbd');
+ let y=290;
+ for(const a of groups){const g=a[0];x.fillStyle='#1c1f2a';x.fillRect(40,y,1000,125+a.length*60);
+  put([day(g.date),g.time,g.place].filter(Boolean).join(' · '),y+55,38);put(BANDS[g.band],y+100,30,'#a9adbd');
+  a.forEach((l,i)=>{put(l.k,y+165+i*60,34,'#f4f5fa',false,600);put(rs(l.amt),y+165+i*60,34,'#f4f5fa',true,300)});y+=150+a.length*60}
+ put('Total paid',y+80,44);put(rs(p.amt),y+80,56,'#5fd3a2',true,500);put('Thank you',y+145,30,'#a9adbd');
+ return c;
+}
+function receipt(id){
+ const p=S.pays.find(z=>z.id===id);
+ drawReceipt(p).toBlob(blob=>{
+  const file=new File([blob],'receipt.png',{type:'image/png'});
+  $('m').innerHTML=`${btn('‹ Back','render()')}<h1>Receipt</h1><img id="rc" alt="Payment receipt" style="width:100%;border-radius:14px;border:1px solid #2a2f40"><div class="two"><button class="y" id="sh">Share receipt</button>${btn('Undo this payment',`undoPay('${id}')`)}</div>`;
+  $('rc').src=URL.createObjectURL(blob);
+  $('sh').onclick=()=>{if(navigator.canShare?.({files:[file]}))navigator.share({files:[file]}).catch(e=>{if(e.name!=='AbortError')alert('Could not share the receipt.')});else alert('Sharing is not available on this device.')};
+  scrollTo(0,0);
+ },'image/png');
+}
 let who=[];
 function dealScreen(){
- const m=byName(S.prog.flatMap(owing));who=Object.keys(m).sort();
+ const m=byName(S.prog.flatMap(owing));who=Object.keys(m).sort((a,b)=>owedSum(m[b])-owedSum(m[a])||a.localeCompare(b));
  return `${btn('‹ Back',"go('home')")}<h1>Amount Dealings</h1>${card('Total to pay',owedSum(Object.values(m).flat()),'#f5b942')}
  ${who.map((n,i)=>row(esc(n),rs(owedSum(m[n])),`person(${i})`)).join('')||'<div class="card">Nothing to pay.</div>'}
- ${S.pays.length?'<strong>Payment history (tap to undo)</strong>'+recent('pay',newest(S.pays).map(p=>[p.date,row(`${day(p.date)} · ${esc(p.name)}`,rs(p.amt),`undoPay('${p.id}')`)])):''}`;
+ ${S.pays.length?'<strong>Payment history (tap for receipt)</strong>'+recent('pay',newest(S.pays).map(p=>[p.date,row(`${day(p.date)} · ${esc(p.name)}`,rs(p.amt),`receipt('${p.id}')`)])):''}`;
 }
 function person(i){
  const n=who[i],a=byName(S.prog.flatMap(owing))[n];
  $('m').innerHTML=`${btn('‹ Back','render()')}<h1>${esc(n)}</h1>${card('To pay',owedSum(a),'#f5b942')}${newest([...new Set(a.map(x=>x.g))]).map(g=>`<div class="card"><strong>${day(g.date)} · ${g.time||''} · ${esc(g.place)}</strong><br><small>${BANDS[g.band]}</small>${a.filter(x=>x.g===g).map(x=>`<div class="head"><span>${x.k}</span><strong>${rs(x.l.amt)}</strong></div>`).join('')}</div>`).join('')}${btn('Complete (paid '+rs(owedSum(a))+')',`payNow(${i})`,'y')}`;
  scrollTo(0,0);
 }
-function payNow(i){
+async function payNow(i){
  const n=who[i],a=byName(S.prog.flatMap(owing))[n],amt=owedSum(a);
  if(!confirm(`Did you pay ${rs(amt)} to ${n}?`))return;
  const id=Date.now().toString(36)+'pay';
- a.forEach(x=>{x.l.paid=true;x.l.pid=id});S.pays.push({id,name:n,amt,date:today()});done();
+ a.forEach(x=>{x.l.paid=true;x.l.pid=id});S.pays.push({id,name:n,amt,date:today(),lines:a.map(snap)});await save();render();receipt(id);
 }
 function undoPay(id){
  if(!confirm('Undo this payment? The amount will be shown as to pay again.'))return;
